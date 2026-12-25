@@ -1,0 +1,37 @@
+diff --git a/src/screen_fit.h b/src/screen_fit.h
+index d18615e..d9b978c 100644
+--- a/src/screen_fit.h
++++ b/src/screen_fit.h
+@@ -9,14 +9,14 @@ struct screen_fit_t
+ 	bool fits;
+ };
+ 
+-static inline bool screen_fit_single_axis( bool steam_session, bool has_app_id, bool override_redirect )
++static inline bool screen_fit_single_axis( bool, bool, bool override_redirect )
+ {
+-	return !( steam_session && has_app_id ) && !override_redirect;
++	return !override_redirect;
+ }
+ 
+ static inline screen_fit_t screen_fit( int x, int y, int w, int h, int base_w, int base_h, bool single_axis )
+ {
+-	const bool plausible = w <= 8192 && h <= 8192;
++	const bool plausible = w >= 32 && h >= 32 && w <= 8192 && h <= 8192;
+ 	const bool larger = w > base_w || h > base_h;
+ 	const bool covers = x == 0 && y == 0 && w >= base_w && h >= base_h;
+ 	if ( !larger )
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 9780ec4..e73297e 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -5087,8 +5087,8 @@ fit_root_to_focus_window( xwayland_ctx_t *ctx )
+ 	const int nWindowHeight = bGame ? w->xwayland().a.height : 0;
+ 	const screen_size_t root = { ctx->root_width, ctx->root_height };
+ 	const screen_size_t base = ctx->fit.base_size( root );
+-	const bool bDesktopApp = bGame && screen_fit_single_axis( steamMode, win_has_game_id( w ), win_is_override_redirect( w ) );
+-	const screen_fit_t fit = screen_fit( nWindowX, nWindowY, nWindowWidth, nWindowHeight, base.width, base.height, bDesktopApp );
++	const bool bSingleAxis = bGame && screen_fit_single_axis( steamMode, win_has_game_id( w ), win_is_override_redirect( w ) );
++	const screen_fit_t fit = screen_fit( nWindowX, nWindowY, nWindowWidth, nWindowHeight, base.width, base.height, bSingleAxis );
+ 
+ 	const screen_size_t size = ctx->fit.request( fit, bGame ? w->xwayland().id : None, root, get_time_in_nanos() );
+ 	if ( !size )

@@ -53,6 +53,9 @@ g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg/arch/src/gamescope/src \
   tools/gamescope/tests/screen-fit.cpp -o pkg/test-screen-fit
 pkg/test-screen-fit
 g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg/arch/src/gamescope/src \
+  tools/gamescope/tests/cursor-routing.cpp -o pkg/test-cursor-routing
+pkg/test-cursor-routing
+g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg/arch/src/gamescope/src \
   tools/gamescope/tests/cursor-in-window.cpp -o pkg/test-cursor-in-window
 pkg/test-cursor-in-window
 g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG $(pkg-config --cflags libdrm) -I pkg/arch/src/gamescope/src \

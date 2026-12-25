@@ -646,6 +646,41 @@ again when it is the only layer, has four or more images, and that count times i
 80 ms, and composited again below 70 ms. Four images reach that at 50 fps. Faster games, the Steam UI, clients that
 report no swapchain and frames with an overlay are composited as before.
 
+## 0158 steamcompmgr: fit the X screen to Steam game windows larger on one axis or away from the origin
+
+0153 left Steam games on the 0130 rule, which grows Xwayland #1 only when a window starts at `(0,0)` and covers both
+axes. On phones taller than 720p, Xwayland #1 starts at `<aspect_w>x720` (for example `1600x720` on a 20:9 screen),
+while Proton leaves `WM_GETMINMAXINFO` unclamped under `steamcompmgr`. A `1280x800`, `1024x768` or `1440x900` game
+window is narrower than `1600` and taller than `720`, and a `1920x1080` window centred at `(-160,-180)` is away from
+`(0,0)`, so Xwayland #1 stayed at `1600x720` and clamped X11 pointer events to 720 rows while the whole window was
+scaled to fit. Non-override-redirect Steam game windows now grow the X screen under the single-axis and off-origin rule
+as well, and return it to its base size when unfocused or closed. Windows under 32 pixels on a side (0151) and
+override-redirect popups do not trigger a single-axis grow. `tools/gamescope/tests/screen-fit.cpp` and
+`tools/tests/test_gamescope_screen_fit.py` cover these cases.
+
+## 0159 steamcompmgr: apply the cursor hotspot when a nested session paints its own cursor
+
+`MouseCursor::paint` skipped `(m_hotspotX, m_hotspotY)` subtraction whenever `GetNestedHints()` was non-null, and
+`MouseCursor::getTexture` skipped `GetDesiredSize` there as well. With `gamescope_cursor_composite=2` (0101) or forced
+relative mouse mode on the nested Wayland or SDL backend, gamescope paints the cursor layer itself instead of handing it
+to the host, so every cursor with a non-zero hotspot was drawn shifted down and right by its hotspot. The cursor layer
+now subtracts the scaled hotspot, and `getTexture` applies `GetDesiredSize` while drawing the cursor, on every backend
+except OpenVR (`ShouldPaintCursor()`), where SteamVR applies the hotspot itself. `tools/gamescope/tests/cursor-routing.cpp`
+and `tools/tests/test_gamescope_cursor_hotspot.py` cover the routing rules.
+
+## 0160 steamcompmgr, wlserver: match Xwayland pointer coordinates and the drawn cursor to a bypassed swapchain
+
+When an Xwayland window of geometry `W_win x H_win` (such as a fullscreen or borderless `1600x720` or `1920x1080`
+window) presents a WSI-bypass swapchain (`override_surface`) of a different size or aspect ratio `W_swap x H_swap` (such
+as `1280x720` or `3840x2160`), `paint_window_commit` placed the picture from `W_swap x H_swap` and mapped host input into
+`[0..W_swap, 0..H_swap)` while delivering pointer and touch events to Xwayland's `main_surface` of size `W_win x H_win`,
+and `MouseCursor::paint` scaled the X11 pointer by `W_win x H_win` instead of the swapchain picture. Xwayland surfaces
+now report their X11 window dimensions for pointer bounds, `focusedWindowScale` maps the displayed swapchain rectangle
+linearly across `[0..W_win, 0..H_win)` (including cached base layers), and `MouseCursor::paint` and zoom centring use the
+same swapchain-backed input scale. Native Wayland `xdg_toplevel` surfaces and 1:1 Xwayland windows are unchanged.
+`tools/gamescope/tests/cursor-in-window.cpp` and `tools/tests/test_gamescope_cursor_scale.py` cover unzoomed, zoomed and
+pillarboxed cases.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises

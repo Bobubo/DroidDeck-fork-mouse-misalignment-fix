@@ -1,0 +1,454 @@
+diff --git a/src/cursor_in_window.h b/src/cursor_in_window.h
+index a799059..7707fa5 100644
+--- a/src/cursor_in_window.h
++++ b/src/cursor_in_window.h
+@@ -1,5 +1,8 @@
+ #pragma once
+ 
++#include <algorithm>
++#include <utility>
++
+ static inline int cursor_in_window( int position, int windowOrigin, bool bWindowLocal )
+ {
+ 	return bWindowLocal ? position : position - windowOrigin;
+@@ -14,3 +17,59 @@ static inline float cursor_on_output( int cursorInWindow, int size, float scale,
+ {
+ 	return cursorInWindow * scale + offset + ( bZoomed ? zoom_shift( size, cursorInWindow, scale ) : 0.0f );
+ }
++
++struct window_scale_sizes_t
++{
++	int pictureSize;
++	int zoomInputSize;
++	int rawPictureSize;
++	int rawInputSize;
++};
++
++static inline int window_picture_size( int windowSize, int commitSize )
++{
++	return commitSize > 0 ? commitSize : windowSize;
++}
++
++static inline int window_input_size( bool bXWayland, int windowSize, int commitSize )
++{
++	return ( bXWayland && windowSize > 0 ) ? windowSize : window_picture_size( windowSize, commitSize );
++}
++
++static inline float window_input_scale( float pictureScale, int rawPictureSize, int rawInputSize )
++{
++	if ( rawPictureSize <= 0 || rawInputSize <= 0 || rawPictureSize == rawInputSize )
++		return pictureScale;
++	return pictureScale * ( float( rawPictureSize ) / float( rawInputSize ) );
++}
++
++static inline window_scale_sizes_t window_scale_sizes( bool bXWayland, int windowSize, int commitSize, int fitExtent )
++{
++	const int rawPicture = window_picture_size( windowSize, commitSize );
++	const int rawInput = window_input_size( bXWayland, windowSize, commitSize );
++	int fitPicture = fitExtent;
++	if ( fitExtent > 0 && rawPicture > 0 && rawInput > 0 && rawPicture != rawInput )
++		fitPicture = int( fitExtent * ( float( rawPicture ) / float( rawInput ) ) + 0.5f );
++	return {
++		std::max( rawPicture, fitPicture ),
++		std::max( rawInput, fitExtent ),
++		rawPicture,
++		rawInput,
++	};
++}
++
++static inline float output_to_window_input( float outputPos, float focusedOffset, float focusedScale )
++{
++	return ( outputPos + focusedOffset ) * focusedScale;
++}
++
++static inline std::pair<int, int> surface_input_extent( bool bX11Surface, int x11Width, int x11Height,
++                                                        bool bHasSurface, int surfaceWidth, int surfaceHeight,
++                                                        int nestedWidth, int nestedHeight )
++{
++	if ( bX11Surface && x11Width > 0 && x11Height > 0 )
++		return { x11Width, x11Height };
++	if ( !bHasSurface )
++		return { nestedWidth, nestedHeight };
++	return { surfaceWidth, surfaceHeight };
++}
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 8d896b0..516bcc6 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -994,6 +994,9 @@ struct BaseLayerInfo_t
+ 	// pre-emptively upscaled texture is output sized and needs no transform.
+ 	float windowScale[2] = { 1.0f, 1.0f };
+ 	float windowOffset[2] = {};
++	float inputScale[2] = { 1.0f, 1.0f };
++	int32_t nRawInputWidth = 0;
++	int32_t nRawInputHeight = 0;
+ 	float opacity;
+ 	GamescopeUpscaleFilter filter;
+ 	// The requested upscale settings, to pick the commit's upscaled texture
+@@ -2526,16 +2529,29 @@ void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, str
+ 		return;
+ 	}
+ 
+-	int32_t sourceWidth = window->GetGeometry().nWidth;
+-	int32_t sourceHeight = window->GetGeometry().nHeight;
+-
+-	if ( fit )
++	commit_t *pCommit = get_window_last_done_commit_peek( window );
++	if ( !pCommit )
+ 	{
+-		// If we have an override window, try to fit it in as long as it won't make our scale go below 1.0.
+-		sourceWidth = std::max<int32_t>( sourceWidth, clamp<int>( fit->GetGeometry().nX - window->GetGeometry().nX + fit->GetGeometry().nWidth, 0, currentOutputWidth ) );
+-		sourceHeight = std::max<int32_t>( sourceHeight, clamp<int>( fit->GetGeometry().nY - window->GetGeometry().nY + fit->GetGeometry().nHeight, 0, currentOutputHeight ) );
++		global_focus_t *pFocus = GetCurrentFocus();
++		if ( pFocus && pFocus->focusWindow == window )
++			pCommit = pFocus->HeldCommits[ HELD_COMMIT_BASE ].get();
+ 	}
+ 
++	const bool bXWayland = window->type == steamcompmgr_win_type_t::XWAYLAND;
++	const int32_t nCommitWidth = ( pCommit && pCommit->vulkanTex ) ? int32_t( pCommit->vulkanTex->width() ) : 0;
++	const int32_t nCommitHeight = ( pCommit && pCommit->vulkanTex ) ? int32_t( pCommit->vulkanTex->height() ) : 0;
++	const int32_t nFitWidth = fit
++		? clamp<int>( fit->GetGeometry().nX - window->GetGeometry().nX + fit->GetGeometry().nWidth, 0, currentOutputWidth )
++		: 0;
++	const int32_t nFitHeight = fit
++		? clamp<int>( fit->GetGeometry().nY - window->GetGeometry().nY + fit->GetGeometry().nHeight, 0, currentOutputHeight )
++		: 0;
++
++	const window_scale_sizes_t sizesX = window_scale_sizes( bXWayland, window->GetGeometry().nWidth, nCommitWidth, nFitWidth );
++	const window_scale_sizes_t sizesY = window_scale_sizes( bXWayland, window->GetGeometry().nHeight, nCommitHeight, nFitHeight );
++	int32_t sourceWidth = sizesX.pictureSize;
++	int32_t sourceHeight = sizesY.pictureSize;
++
+ 	float cursor_scale = 1.0f;
+ 	if ( g_nCursorScaleHeight > 0 )
+ 	{
+@@ -2555,9 +2571,12 @@ void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, str
+ 	cursorOffsetX = (currentOutputWidth - sourceWidth * currentScaleRatio_x) / 2.0f;
+ 	cursorOffsetY = (currentOutputHeight - sourceHeight * currentScaleRatio_y) / 2.0f;
+ 
++	const float inputScaleRatio_x = window_input_scale( currentScaleRatio_x, sizesX.rawPictureSize, sizesX.rawInputSize );
++	const float inputScaleRatio_y = window_input_scale( currentScaleRatio_y, sizesY.rawPictureSize, sizesY.rawInputSize );
++
+ 	// Actual point on scaled screen where the cursor hotspot should be.
+-	scaledX = cursor_on_output( winX, sourceWidth, currentScaleRatio_x, cursorOffsetX, zoomScaleRatio != 1.0 );
+-	scaledY = cursor_on_output( winY, sourceHeight, currentScaleRatio_y, cursorOffsetY, zoomScaleRatio != 1.0 );
++	scaledX = cursor_on_output( winX, sizesX.zoomInputSize, inputScaleRatio_x, cursorOffsetX, zoomScaleRatio != 1.0 );
++	scaledY = cursor_on_output( winY, sizesY.zoomInputSize, inputScaleRatio_y, cursorOffsetY, zoomScaleRatio != 1.0 );
+ 
+ 	gamescope::INestedHints *pNestedHints = GetBackend()->GetCurrentMouseConnector()
+ 		? GetBackend()->GetCurrentMouseConnector()->GetNestedHints()
+@@ -2614,12 +2633,15 @@ void MouseCursor::updateCursorFeedback( bool bForce )
+ }
+ 
+ static void
+-paint_cached_base_layer(const gamescope::Rc<commit_t>& commit, const BaseLayerInfo_t& base, struct FrameInfo_t *frameInfo, float flOpacityScale, bool bOverrideOpacity )
++paint_cached_base_layer(const gamescope::Rc<commit_t>& commit, const BaseLayerInfo_t& base, struct FrameInfo_t *frameInfo, float flOpacityScale, bool bOverrideOpacity, const steamcompmgr_win_t *w = nullptr )
+ {
+ 	FrameInfo_t::Layer_t *layer = frameInfo->layers.push();
+ 	if ( !layer )
+ 		return;
+ 
++	const int32_t nInputWidth = ( w && w->type == steamcompmgr_win_type_t::XWAYLAND ) ? w->GetGeometry().nWidth : base.nRawInputWidth;
++	const int32_t nInputHeight = ( w && w->type == steamcompmgr_win_type_t::XWAYLAND ) ? w->GetGeometry().nHeight : base.nRawInputHeight;
++
+ 	layer->opacity = bOverrideOpacity ? flOpacityScale : base.opacity * flOpacityScale;
+ 
+ 	layer->tex = commit->GetTexture( base.eUpscaleFilter, base.eUpscaleScaler, layer->colorspace );
+@@ -2632,6 +2654,19 @@ paint_cached_base_layer(const gamescope::Rc<commit_t>& commit, const BaseLayerIn
+ 			layer->scale.y = base.windowScale[1];
+ 			layer->offset.x = base.windowOffset[0];
+ 			layer->offset.y = base.windowOffset[1];
++			if ( nInputWidth == base.nRawInputWidth && nInputHeight == base.nRawInputHeight )
++			{
++				frameInfo->focusedWindowScale = { base.inputScale[0], base.inputScale[1] };
++			}
++			else
++			{
++				const float flScaleX = base.windowScale[0] > 0.0f ? 1.0f / base.windowScale[0] : 1.0f;
++				const float flScaleY = base.windowScale[1] > 0.0f ? 1.0f / base.windowScale[1] : 1.0f;
++				frameInfo->focusedWindowScale = {
++					1.0f / window_input_scale( flScaleX, commit->vulkanTex->width(), nInputWidth ),
++					1.0f / window_input_scale( flScaleY, commit->vulkanTex->height(), nInputHeight ),
++				};
++			}
+ 		}
+ 		else
+ 		{
+@@ -2643,8 +2678,11 @@ paint_cached_base_layer(const gamescope::Rc<commit_t>& commit, const BaseLayerIn
+ 			layer->scale.y = 1.0f / flScaleY;
+ 			layer->offset.x = -( ( (int)currentOutputWidth - (int)layer->tex->width() * flScaleX ) / 2.0f );
+ 			layer->offset.y = -( ( (int)currentOutputHeight - (int)layer->tex->height() * flScaleY ) / 2.0f );
++			frameInfo->focusedWindowScale = {
++				1.0f / window_input_scale( flScaleX, layer->tex->width(), nInputWidth ),
++				1.0f / window_input_scale( flScaleY, layer->tex->height(), nInputHeight ),
++			};
+ 		}
+-		frameInfo->focusedWindowScale = { layer->scale.x, layer->scale.y };
+ 		frameInfo->focusedWindowOffset = { layer->offset.x, layer->offset.y };
+ 	}
+ 	else
+@@ -2653,7 +2691,19 @@ paint_cached_base_layer(const gamescope::Rc<commit_t>& commit, const BaseLayerIn
+ 		// window transform into its pixels, so the pointer mapping keeps it.
+ 		layer->scale = { 1.0f, 1.0f };
+ 		layer->offset = { 0.0f, 0.0f };
+-		frameInfo->focusedWindowScale = { base.windowScale[0], base.windowScale[1] };
++		if ( nInputWidth == base.nRawInputWidth && nInputHeight == base.nRawInputHeight )
++		{
++			frameInfo->focusedWindowScale = { base.inputScale[0], base.inputScale[1] };
++		}
++		else
++		{
++			const float flScaleX = base.windowScale[0] > 0.0f ? 1.0f / base.windowScale[0] : 1.0f;
++			const float flScaleY = base.windowScale[1] > 0.0f ? 1.0f / base.windowScale[1] : 1.0f;
++			frameInfo->focusedWindowScale = {
++				1.0f / window_input_scale( flScaleX, commit->vulkanTex->width(), nInputWidth ),
++				1.0f / window_input_scale( flScaleY, commit->vulkanTex->height(), nInputHeight ),
++			};
++		}
+ 		frameInfo->focusedWindowOffset = { base.windowOffset[0], base.windowOffset[1] };
+ 	}
+ 
+@@ -2702,11 +2752,14 @@ gamescope::ConVar<bool> cv_paint_debug_pause_base_plane( "paint_debug_pause_base
+ 
+ static FrameInfo_t::Layer_t *
+ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win_t *w, steamcompmgr_win_t *scaleW, struct FrameInfo_t *frameInfo,
+-			  MouseCursor *cursor, PaintWindowFlags flags = 0, float flOpacityScale = 1.0f, steamcompmgr_win_t *fit = nullptr )
++			  MouseCursor *cursor, PaintWindowFlags flags = 0, float flOpacityScale = 1.0f, steamcompmgr_win_t *fit = nullptr, vec2_t *pOutBaseScale = nullptr )
+ 
+ {
+ 	int32_t sourceWidth, sourceHeight;
+ 	int32_t baseWidth, baseHeight;
++	int32_t rawPictureWidth, rawPictureHeight;
++	int32_t rawInputWidth, rawInputHeight;
++	int32_t zoomInputWidth, zoomInputHeight;
+ 	int drawXOffset = 0, drawYOffset = 0;
+ 	float currentScaleRatio_x = 1.0;
+ 	float currentScaleRatio_y = 1.0;
+@@ -2738,8 +2791,8 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 
+ 	if ( flags & PaintWindowFlag::NoScale )
+ 	{
+-		sourceWidth = baseWidth = currentOutputWidth;
+-		sourceHeight = baseHeight = currentOutputHeight;
++		sourceWidth = baseWidth = rawPictureWidth = rawInputWidth = zoomInputWidth = currentOutputWidth;
++		sourceHeight = baseHeight = rawPictureHeight = rawInputHeight = zoomInputHeight = currentOutputHeight;
+ 	}
+ 	else
+ 	{
+@@ -2752,30 +2805,35 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 		// Typically XWayland would do a blit here to avoid that, but when we
+ 		// are using the bypass layer, we don't get that, so we need to handle
+ 		// this case explicitly.
+-		if (w == scaleW) {
+-			sourceWidth = layer->tex->width();
+-			sourceHeight = layer->tex->height();
++		const int32_t fitWidth = fit
++			? clamp<int>( fit->GetGeometry().nX - scaleW->GetGeometry().nX + fit->GetGeometry().nWidth, 0, currentOutputWidth )
++			: 0;
++		const int32_t fitHeight = fit
++			? clamp<int>( fit->GetGeometry().nY - scaleW->GetGeometry().nY + fit->GetGeometry().nHeight, 0, currentOutputHeight )
++			: 0;
+ 
+-			baseWidth = lastCommit->vulkanTex->width();
+-			baseHeight = lastCommit->vulkanTex->height();
++		if (w == scaleW) {
++			const bool bXWayland = scaleW->type == steamcompmgr_win_type_t::XWAYLAND;
++			const window_scale_sizes_t sizesX = window_scale_sizes( bXWayland, scaleW->GetGeometry().nWidth, lastCommit->vulkanTex->width(), fitWidth );
++			const window_scale_sizes_t sizesY = window_scale_sizes( bXWayland, scaleW->GetGeometry().nHeight, lastCommit->vulkanTex->height(), fitHeight );
++
++			sourceWidth = ( layer->tex == lastCommit->vulkanTex ) ? sizesX.pictureSize : int32_t( layer->tex->width() );
++			sourceHeight = ( layer->tex == lastCommit->vulkanTex ) ? sizesY.pictureSize : int32_t( layer->tex->height() );
++
++			baseWidth = sizesX.pictureSize;
++			baseHeight = sizesY.pictureSize;
++			rawPictureWidth = sizesX.rawPictureSize;
++			rawPictureHeight = sizesY.rawPictureSize;
++			rawInputWidth = sizesX.rawInputSize;
++			rawInputHeight = sizesY.rawInputSize;
++			zoomInputWidth = sizesX.zoomInputSize;
++			zoomInputHeight = sizesY.zoomInputSize;
+ 		} else {
+-			sourceWidth = scaleW->GetGeometry().nWidth;
+-			sourceHeight = scaleW->GetGeometry().nHeight;
++			sourceWidth = std::max<int32_t>( scaleW->GetGeometry().nWidth, fitWidth );
++			sourceHeight = std::max<int32_t>( scaleW->GetGeometry().nHeight, fitHeight );
+ 
+-			baseWidth = sourceWidth;
+-			baseHeight = sourceHeight;
+-		}
+-
+-		if ( fit )
+-		{
+-			// If we have an override window, try to fit it in as long as it won't make our scale go below 1.0.
+-			int32_t fitX = fit->GetGeometry().nX - scaleW->GetGeometry().nX;
+-			int32_t fitY = fit->GetGeometry().nY - scaleW->GetGeometry().nY;
+-			sourceWidth = std::max<uint32_t>( sourceWidth, clamp<int>( fitX + fit->GetGeometry().nWidth, 0, currentOutputWidth ) );
+-			sourceHeight = std::max<uint32_t>( sourceHeight, clamp<int>( fitY + fit->GetGeometry().nHeight, 0, currentOutputHeight ) );
+-
+-			baseWidth = std::max<uint32_t>( baseWidth, clamp<int>( fitX + fit->GetGeometry().nWidth, 0, currentOutputWidth ) );
+-			baseHeight = std::max<uint32_t>( baseHeight, clamp<int>( fitY + fit->GetGeometry().nHeight, 0, currentOutputHeight ) );
++			baseWidth = rawPictureWidth = rawInputWidth = zoomInputWidth = sourceWidth;
++			baseHeight = rawPictureHeight = rawInputHeight = zoomInputHeight = sourceHeight;
+ 		}
+ 	}
+ 
+@@ -2797,7 +2855,8 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 	// A pre-emptively upscaled commit draws from an output sized texture, so the
+ 	// window's own transform comes from the commit dimensions rather than those.
+ 	int baseXOffset = 0, baseYOffset = 0;
+-	if (baseWidth != (int32_t)currentOutputWidth || baseHeight != (int32_t)currentOutputHeight || offset || globalScaleRatio != 1.0f)
++	if (baseWidth != (int32_t)currentOutputWidth || baseHeight != (int32_t)currentOutputHeight ||
++	    g_nNestedWidth != currentOutputWidth || g_nNestedHeight != currentOutputHeight || offset || globalScaleRatio != 1.0f)
+ 	{
+ 		calc_scale_factor(frameInfo->eUpscaleScaler, baseScaleRatio_x, baseScaleRatio_y, baseWidth, baseHeight);
+ 
+@@ -2809,15 +2868,19 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 			baseXOffset += winOffsetX * baseScaleRatio_x;
+ 			baseYOffset += winOffsetY * baseScaleRatio_y;
+ 		}
++	}
+ 
+-		if ( zoomScaleRatio != 1.0 )
+-		{
+-			baseXOffset += zoom_shift( baseWidth, cursor ? cursor->XInWindow( scaleW ) : 0, baseScaleRatio_x );
+-			baseYOffset += zoom_shift( baseHeight, cursor ? cursor->YInWindow( scaleW ) : 0, baseScaleRatio_y );
+-		}
++	const float inputScaleRatio_x = window_input_scale( baseScaleRatio_x, rawPictureWidth, rawInputWidth );
++	const float inputScaleRatio_y = window_input_scale( baseScaleRatio_y, rawPictureHeight, rawInputHeight );
++
++	if ( zoomScaleRatio != 1.0 )
++	{
++		baseXOffset += zoom_shift( zoomInputWidth, cursor ? cursor->XInWindow( scaleW ) : 0, inputScaleRatio_x );
++		baseYOffset += zoom_shift( zoomInputHeight, cursor ? cursor->YInWindow( scaleW ) : 0, inputScaleRatio_y );
+ 	}
+ 
+-	if (sourceWidth != (int32_t)currentOutputWidth || sourceHeight != (int32_t)currentOutputHeight || offset || globalScaleRatio != 1.0f)
++	if (sourceWidth != (int32_t)currentOutputWidth || sourceHeight != (int32_t)currentOutputHeight ||
++	    g_nNestedWidth != currentOutputWidth || g_nNestedHeight != currentOutputHeight || offset || globalScaleRatio != 1.0f)
+ 	{
+ 		calc_scale_factor(frameInfo->eUpscaleScaler, currentScaleRatio_x, currentScaleRatio_y, sourceWidth, sourceHeight);
+ 
+@@ -2832,8 +2895,8 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 
+ 		if ( zoomScaleRatio != 1.0 )
+ 		{
+-			drawXOffset += zoom_shift( baseWidth, cursor ? cursor->XInWindow( scaleW ) : 0, baseScaleRatio_x );
+-			drawYOffset += zoom_shift( baseHeight, cursor ? cursor->YInWindow( scaleW ) : 0, baseScaleRatio_y );
++			drawXOffset += zoom_shift( zoomInputWidth, cursor ? cursor->XInWindow( scaleW ) : 0, inputScaleRatio_x );
++			drawYOffset += zoom_shift( zoomInputHeight, cursor ? cursor->YInWindow( scaleW ) : 0, inputScaleRatio_y );
+ 		}
+ 	}
+ 
+@@ -2845,7 +2908,9 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 	layer->offset.x = -drawXOffset;
+ 	layer->offset.y = -drawYOffset;
+ 
+-	frameInfo->focusedWindowScale = { 1.0f / baseScaleRatio_x, 1.0f / baseScaleRatio_y };
++	if ( pOutBaseScale )
++		*pOutBaseScale = { 1.0f / baseScaleRatio_x, 1.0f / baseScaleRatio_y };
++	frameInfo->focusedWindowScale = { 1.0f / inputScaleRatio_x, 1.0f / inputScaleRatio_y };
+ 	frameInfo->focusedWindowOffset = { float( -baseXOffset ), float( -baseYOffset ) };
+ 
+ 	layer->blackBorder = flags & PaintWindowFlag::DrawBorders;
+@@ -2904,7 +2969,7 @@ paint_window(global_focus_t *pFocus, steamcompmgr_win_t *w, steamcompmgr_win_t *
+ 			// pick up that buffer we've been holding onto if we have one.
+ 			if ( pFocus->HeldCommits[ HELD_COMMIT_BASE ] != nullptr )
+ 			{
+-				paint_cached_base_layer( pFocus->HeldCommits[ HELD_COMMIT_BASE ], pFocus->CachedPlanes[ HELD_COMMIT_BASE ], frameInfo, flOpacityScale, true );
++				paint_cached_base_layer( pFocus->HeldCommits[ HELD_COMMIT_BASE ], pFocus->CachedPlanes[ HELD_COMMIT_BASE ], frameInfo, flOpacityScale, true, w );
+ 				return;
+ 			}
+ 		}
+@@ -2918,15 +2983,20 @@ paint_window(global_focus_t *pFocus, steamcompmgr_win_t *w, steamcompmgr_win_t *
+ 		}
+ 	}
+ 
+-	FrameInfo_t::Layer_t *layer = paint_window_commit( lastCommit, w, scaleW, frameInfo, cursor, flags, flOpacityScale, fit );
++	vec2_t baseLayerScale = { 1.0f, 1.0f };
++	FrameInfo_t::Layer_t *layer = paint_window_commit( lastCommit, w, scaleW, frameInfo, cursor, flags, flOpacityScale, fit, &baseLayerScale );
+ 
+ 	if ( layer && ( flags & PaintWindowFlag::BasePlane ) )
+ 	{
+ 		BaseLayerInfo_t basePlane = {};
+-		basePlane.windowScale[0] = frameInfo->focusedWindowScale.x;
+-		basePlane.windowScale[1] = frameInfo->focusedWindowScale.y;
++		basePlane.windowScale[0] = baseLayerScale.x;
++		basePlane.windowScale[1] = baseLayerScale.y;
+ 		basePlane.windowOffset[0] = frameInfo->focusedWindowOffset.x;
+ 		basePlane.windowOffset[1] = frameInfo->focusedWindowOffset.y;
++		basePlane.inputScale[0] = frameInfo->focusedWindowScale.x;
++		basePlane.inputScale[1] = frameInfo->focusedWindowScale.y;
++		basePlane.nRawInputWidth = ( w->type == steamcompmgr_win_type_t::XWAYLAND ) ? w->GetGeometry().nWidth : 0;
++		basePlane.nRawInputHeight = ( w->type == steamcompmgr_win_type_t::XWAYLAND ) ? w->GetGeometry().nHeight : 0;
+ 		basePlane.opacity = layer->opacity;
+ 		basePlane.filter = layer->filter;
+ 		basePlane.eUpscaleFilter = frameInfo->eUpscaleFilter;
+@@ -6646,6 +6716,8 @@ add_win(xwayland_ctx_t *ctx, Window id, Window prev, unsigned long sequence)
+ 	new_win->ignoreOverrideRedirect = false;
+ 
+ 	wlserver_x11_surface_info_init( &new_win->xwayland().surface, ctx->xwayland_server, id );
++	new_win->xwayland().surface.width = new_win->xwayland().a.width;
++	new_win->xwayland().surface.height = new_win->xwayland().a.height;
+ 
+ 	{
+ 		std::unique_lock lock( ctx->list_mutex );
+@@ -6731,6 +6803,8 @@ configure_win(xwayland_ctx_t *ctx, XConfigureEvent *ce)
+ 	w->xwayland().a.y = ce->y;
+ 	w->xwayland().a.width = ce->width;
+ 	w->xwayland().a.height = ce->height;
++	w->xwayland().surface.width = ce->width;
++	w->xwayland().surface.height = ce->height;
+ 	w->xwayland().a.border_width = ce->border_width;
+ 	w->xwayland().a.override_redirect = ce->override_redirect;
+ 	restack_win(ctx, w, ce->above);
+diff --git a/src/steamcompmgr_shared.hpp b/src/steamcompmgr_shared.hpp
+index 3c74d62..e6da91f 100644
+--- a/src/steamcompmgr_shared.hpp
++++ b/src/steamcompmgr_shared.hpp
+@@ -16,6 +16,8 @@ struct wlserver_x11_surface_info
+ {
+ 	std::atomic<struct wlr_surface *> override_surface;
+ 	std::atomic<struct wlr_surface *> main_surface;
++	std::atomic<int> width = { 0 };
++	std::atomic<int> height = { 0 };
+ 
+ 	struct wlr_surface *current_surface() const
+ 	{
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 24b3186..347cba6 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -68,6 +68,7 @@
+ #include "refresh_rate.h"
+ #include "InputEmulation.h"
+ #include "commit.h"
++#include "cursor_in_window.h"
+ #include "Timeline.h"
+ #include "Utils/Process.h"
+ 
+@@ -2705,12 +2706,21 @@ std::pair<int, int> wlserver_get_surface_extent( struct wlr_surface *pSurface )
+ {
+ 	assert( wlserver_is_lock_held() );
+ 
++	// Xwayland receives pointer and touch coordinates on main_surface in X11 window space,
++	// even when a bypassed Vulkan swapchain commits a different size on override_surface.
++	wlserver_wl_surface_info *pInfo = pSurface ? get_wl_surface_info( pSurface ) : nullptr;
++	wlserver_x11_surface_info *pX11 = pInfo ? pInfo->x11_surface : nullptr;
+ 	pSurface = wlserver_surface_to_override_surface( pSurface );
+ 
+-	if ( !pSurface )
+-		return std::make_pair( g_nNestedWidth, g_nNestedHeight );
+-
+-	return std::make_pair( pSurface->current.width, pSurface->current.height );
++	return surface_input_extent(
++		pX11 != nullptr,
++		pX11 ? pX11->width.load() : 0,
++		pX11 ? pX11->height.load() : 0,
++		pSurface != nullptr,
++		pSurface ? pSurface->current.width : 0,
++		pSurface ? pSurface->current.height : 0,
++		g_nNestedWidth,
++		g_nNestedHeight );
+ }
+ 
+ bool ShouldDrawCursor();
