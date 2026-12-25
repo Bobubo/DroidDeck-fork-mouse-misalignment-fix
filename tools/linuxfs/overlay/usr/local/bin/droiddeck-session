@@ -901,7 +901,7 @@ if [ -z "${DD_INSIDE:-}" ]; then
     sdl) export SDL_VIDEODRIVER=wayland ;;
     *) echo "== unsupported gamescope backend: $backend"; exit 64 ;;
   esac
-  if [ "$mode" = steam ] && [ "${DD_CURSOR_COMPOSITE:-0}" = 1 ]; then
+  if [[ "$mode" = steam || "$mode" = run ]] && [ "${DD_CURSOR_COMPOSITE:-0}" = 1 ]; then
     export gamescope_cursor_composite=2
   fi
   # Through the Mali bridge, Steam's UI flickered while gamescope handed its layers to the phone's
