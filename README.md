@@ -1,8 +1,14 @@
+<p align="center"><a href="https://github.com/Droid-Deck/DroidDeck"><img src="docs/media/fork-warning-banner.svg" width="100%" alt="Unofficial Fork — Go to Official DroidDeck Repository"></a></p>
+
+> [!CAUTION]
+> ### DO NOT DOWNLOAD FROM THIS REPOSITORY — THIS IS AN UNOFFICIAL FORK
+> This repository is a **personal bug-fix fork** and is **not** the official DroidDeck repository or release channel. Do **not** download or install builds from here unless you are specifically testing this fork's patches.
+>
+> Always download official, verified, and supported DroidDeck releases from **[Droid-Deck/DroidDeck](https://github.com/Droid-Deck/DroidDeck)** and its **[Official Releases page](https://github.com/Droid-Deck/DroidDeck/releases)**:
+>
+> <a href="https://github.com/Droid-Deck/DroidDeck"><img src="https://img.shields.io/badge/GO_TO_OFFICIAL_REPO-Droid--Deck%2FDroidDeck-dc2626?style=for-the-badge&logo=github&logoColor=white" alt="Go to Official Repo: Droid-Deck/DroidDeck"></a> <a href="https://github.com/Droid-Deck/DroidDeck/releases"><img src="https://img.shields.io/badge/OFFICIAL_RELEASES-Droid--Deck%2FDroidDeck%2Freleases-991b1b?style=for-the-badge&logo=android&logoColor=white" alt="Official DroidDeck Releases"></a>
+
 <p align="center">
-DO NOT DOWNLOAD THIS REPO. IT IS A FORK. GO TO THE OFFICIAL REPO
-
-
-  
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="artwork/droiddeck-banner-dark.svg">
     <img alt="DroidDeck" src="artwork/droiddeck-banner-light.svg" width="100%">
