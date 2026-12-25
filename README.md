@@ -1,4 +1,8 @@
 <p align="center">
+DO NOT DOWNLOAD THIS REPO. IT IS A FORK. GO TO THE OFFICIAL REPO
+
+
+  
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="artwork/droiddeck-banner-dark.svg">
     <img alt="DroidDeck" src="artwork/droiddeck-banner-light.svg" width="100%">
