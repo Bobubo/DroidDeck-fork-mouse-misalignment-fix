@@ -150,6 +150,7 @@ import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionPaths
 import com.droiddeck.launcher.session.SessionLoadingDecision
 import com.droiddeck.launcher.wayland.HdrSupport
+import com.droiddeck.launcher.session.HibernationNotification
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.ProtonDefault
@@ -969,6 +970,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (SessionPrefs.isSuspendKey(key)) uiHandler.post {
             suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
             steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+            adaptiveDelay = SessionPrefs.adaptiveSuspendDelaySeconds(this)
+            adaptiveLowMemory = SessionPrefs.adaptiveSuspendOnLowMemory(this)
         }
     }
     private val shortcutPrefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -1015,6 +1018,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var fexPreset by mutableStateOf("")
     private var suspendPolicy by mutableStateOf(SessionPrefs.SUSPEND_MANUAL)
     private var steamDownloadsInBackground by mutableStateOf(false)
+    private var adaptiveDelay by mutableStateOf(0)
+    private var adaptiveLowMemory by mutableStateOf(true)
     private var diskSpill by mutableStateOf(false)
     private var oscMode by mutableStateOf(SessionPrefs.OSC_AUTO)
     private var oscRearButtons by mutableStateOf(false)
@@ -1303,7 +1308,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             joyConVr = vr
         }
         SteamControllerBle.listener = steamControllerListener
-        SteamControllerUsb.listener = steamControllerListener
+        SteamControllerUsb.listener = steamControllerUsbListener
         steamController = SteamControllerBle(this, inputRouter).also { it.start() }
         steamControllerUsb = SteamControllerUsb(this, inputRouter).also { it.start() }
         padMotion = com.droiddeck.launcher.input.PadMotion(this, ::displayRotation)
@@ -1614,7 +1619,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (com.droiddeck.launcher.session.QuestExperimental.isSupported())
                         com.droiddeck.launcher.ui.DrawerEdgeSwipe { onBackPressedDispatcher.onBackPressed() }
                 }
-                if (freezing || SessionState.savingSnapshot || SessionState.snapshotSealed || leavingFrozen) com.droiddeck.launcher.ui.SessionFreezeOverlay(
+                if (freezing || (SessionState.savingSnapshot && !SessionState.automaticSnapshot) || SessionState.snapshotSealed || leavingFrozen) com.droiddeck.launcher.ui.SessionFreezeOverlay(
                     // the last save's progress stays behind until the next save begins
                     pausedFrame, if (SessionState.savingSnapshot) SessionState.snapshotProgress else 0f, SessionState.snapshotSealed || leavingFrozen, "",
                     onCovered = { releaseFreezeHold() },
@@ -2265,6 +2270,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         suspendPolicy = policy
         SessionService.suspendPolicyChanged(this@SessionActivity)
     }
+    private val menuOnAdaptiveDelay: (Int) -> Unit = { seconds ->
+        SessionPrefs.setAdaptiveSuspendDelaySeconds(this, seconds)
+        adaptiveDelay = seconds
+    }
+    private val menuOnAdaptiveLowMemory: (Boolean) -> Unit = { enabled ->
+        SessionPrefs.setAdaptiveSuspendOnLowMemory(this, enabled)
+        adaptiveLowMemory = enabled
+    }
     private val menuOnSteamDownloadsInBackground: (Boolean) -> Unit = { enabled ->
         SessionPrefs.setSteamDownloadsInBackground(this@SessionActivity, enabled)
         steamDownloadsInBackground = enabled
@@ -2338,6 +2351,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             lossless = lossless,
             oscMode = oscMode, suspendPolicy = suspendPolicy,
             steamDownloadsInBackground = steamDownloadsInBackground, diskSpill = diskSpill, touchMode = touchMode,
+            adaptiveDelay = adaptiveDelay, adaptiveLowMemory = adaptiveLowMemory,
             micAvailable = SessionState.micAvailable && !SessionState.suspended,
             micEnabled = SessionState.micEnabled,
             onMicEnabled = { SessionService.setMicEnabled(this@SessionActivity, it) },
@@ -2455,6 +2469,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             directCursor = directCursorOn,
             onDirectCursor = menuOnDirectCursor,
             onOsc = menuOnOsc,
+            onAdaptiveDelay = menuOnAdaptiveDelay,
+            onAdaptiveLowMemory = menuOnAdaptiveLowMemory,
             onSuspendPolicy = menuOnSuspendPolicy,
             onSteamDownloadsInBackground = menuOnSteamDownloadsInBackground,
             onDiskSpill = menuOnDiskSpill,
@@ -3468,6 +3484,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fexPreset = SessionPrefs.fexPreset(this)
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+        adaptiveDelay = SessionPrefs.adaptiveSuspendDelaySeconds(this)
+        adaptiveLowMemory = SessionPrefs.adaptiveSuspendOnLowMemory(this)
         diskSpill = SessionPrefs.diskSpill(this)
         oscMode = SessionPrefs.oscMode(this, SessionState.mode == SessionService.MODE_STEAM)
         oscRearButtons = SessionPrefs.oscRearButtons(this)
@@ -3696,7 +3714,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         if (holder !== outputHolder()) return
-        if (installingRuntime || SessionState.stopRequested || ended) return
+        if (installingRuntime || SessionState.stopRequested || ended || SessionState.phase == SessionPhase.STOPPING) return
         if (CompositorHost.unusableForNewSession(SessionState.running)) {
             restartForUnusableDisplay()
             return
@@ -4442,7 +4460,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val hint = sessionExitHint(status)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (status == 0) SessionState.takeRelaunch()?.let { next ->
+                if (status == 0) (SessionState.consumeAutoThawSlot()?.let { HibernationNotification.restoreIntent(this, it) }
+                    ?: SessionState.takeRelaunch())?.let { next ->
                     next.putExtra(EXTRA_RETURN_HOME, intent.getBooleanExtra(EXTRA_RETURN_HOME, false))
                     next.putExtra(EXTRA_LINK_TASK, intent.getIntExtra(EXTRA_LINK_TASK, -1))
                     relaunch(next)
@@ -7603,6 +7622,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val top = surfaceAt[1] - overlayAt[1]
         val bounds = android.graphics.Rect(left, top, left + width, top + height)
         val requestedAt = SystemClock.elapsedRealtime()
+        val session = SessionState.sessionId
         withPictureFrame { done ->
             try {
                 android.view.PixelCopy.request(surfaceView, bitmap, { result ->
@@ -7616,6 +7636,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (result == android.view.PixelCopy.SUCCESS && !isDestroyed) {
                         pausedFrame = com.droiddeck.launcher.ui.PausedFrame(bitmap.asImageBitmap(), bounds)
                         pausedFrameWanted = false
+                        if (!freezing && SessionState.snapshotsOn) Thread({
+                            val frame = snapshotJpeg(bitmap)
+                            uiHandler.post {
+                                if (SessionState.running && session == SessionState.sessionId && frame != null)
+                                    com.droiddeck.launcher.session.SessionSnapshots.lastPausedFrame = frame
+                            }
+                        }, "paused-frame").start()
                     } else {
                         bitmap.recycle()
                     }
@@ -7728,6 +7755,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return lit >= 3
     }
 
+    private fun snapshotJpeg(full: android.graphics.Bitmap): ByteArray? = runCatching {
+        val scale = minOf(1f, PAUSED_FRAME_MAX_EDGE / maxOf(full.width, full.height).toFloat())
+        val bitmap = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
+            full, maxOf(1, (full.width * scale).toInt()), maxOf(1, (full.height * scale).toInt()), true,
+        ) else full
+        try {
+            val bytes = java.io.ByteArrayOutputStream()
+            if (bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, bytes)) bytes.toByteArray() else null
+        } finally {
+            if (bitmap !== full) bitmap.recycle()
+        }
+    }.getOrNull()
+
     /** Saves the session to storage: its picture is taken first, to freeze over while the save runs and to show for it later. */
     private fun freezeSession() {
         if (freezing || SessionState.savingSnapshot || !SessionState.running) return
@@ -7754,23 +7794,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val picture = shown ?: external
                 rememberFrozenCard()
                 Thread({
-                    com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = picture?.let { full ->
-                        runCatching {
-                            val scale = minOf(1f, PAUSED_FRAME_MAX_EDGE / maxOf(full.width, full.height).toFloat())
-                            val bitmap = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
-                                full, maxOf(1, (full.width * scale).toInt()), maxOf(1, (full.height * scale).toInt()), true,
-                            ) else full
-                            java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
-                                .also { if (bitmap !== full) bitmap.recycle() }
-                        }.getOrNull()
-                    }
+                    val frame = picture?.let(::snapshotJpeg)
                     if (picture != null && picture !== shown) picture.recycle()
                     uiHandler.post {
                         // only for the session the freeze was asked in, and only while it can still be saved
                         if (SessionState.running && SessionState.sessionId == session && SessionState.snapshotsOn &&
-                            !SessionState.savingSnapshot && !SessionState.closing) SessionService.saveNow(this)
-                        else {
-                            com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = null
+                            !SessionState.savingSnapshot && !SessionState.closing) {
+                            com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = frame
+                            SessionService.saveNow(this)
+                        } else {
                             freezing = false
                         }
                     }
@@ -7955,6 +7987,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        if (intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false) && !SessionState.running &&
+            SessionState.phase in setOf(SessionPhase.IDLE, SessionPhase.FAILED)) {
+            relaunch(intent)
+            return
+        }
         if (intent.action == SessionService.ACTION_AGENT_START) {
             if (SessionState.running || SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED)) {
                 Log.w(TAG, "ignoring agent start while session phase is ${SessionState.phase}")
@@ -8883,6 +8920,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         finish()
     }
     private val steamControllerListener: () -> Unit = { uiHandler.post { updatePadMotion(); refreshControls() } }
+    // The USB driver also reports a device or interface that it gives back. The USB mouse fallback may have been
+    // refused that one while it was reserved, so it looks again.
+    private val steamControllerUsbListener: () -> Unit = {
+        uiHandler.post {
+            updatePadMotion()
+            refreshControls()
+            if (!isDestroyed && pointerCaptureWanted == true) updateUsbMouse(true)
+        }
+    }
     private val fpsTargetListener: (Int) -> Unit = { fps ->
         runOnUiThread {
             val value = if (fps > 0) fps else SessionPrefs.savedFpsLimit(this, fpsLimitKey())
@@ -8917,7 +8963,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         com.droiddeck.launcher.power.PowerManager.clearTargetListener(fpsTargetListener)
         if (SteamControllerBle.listener === steamControllerListener) SteamControllerBle.listener = null
-        if (SteamControllerUsb.listener === steamControllerListener) SteamControllerUsb.listener = null
+        if (SteamControllerUsb.listener === steamControllerUsbListener) SteamControllerUsb.listener = null
         releasePictureHolds()
         releaseFreezeHold()
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
@@ -9099,6 +9145,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private val frameGenGlobalLock = Any()
         private val frameGenGlobalGeneration = java.util.concurrent.atomic.AtomicLong(0L)
         private var startedScreens = 0
+        internal val hasStartedScreen get() = startedScreens > 0
         @Volatile private var activeInstallWorker: Any? = null
         private const val FEX_MISSING = "droiddeck-fex: x86 Linux programs need"
         private const val FEX_KERNEL_REJECTED = "DROIDDECK_FEX_KERNEL_REJECTED"
