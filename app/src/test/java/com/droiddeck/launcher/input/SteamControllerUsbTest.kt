@@ -860,17 +860,27 @@ class SteamControllerUsbTest {
         startAndScan(controller)
         assertFalse(SteamControllerUsb.connected)
 
-        // Below API 33 any app can send this result. It says "denied" for both controllers.
-        for (device in listOf(authorized, refused)) {
+        fun result(device: UsbDevice, granted: Boolean) {
             app.sendBroadcast(Intent(app.packageName + ".STEAM_CONTROLLER_USB_PERMISSION")
                 .putExtra(UsbManager.EXTRA_DEVICE, device)
-                .putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+                .putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, granted))
+            shadowOf(app.mainLooper).idle()
+            shadowOf(handler!!.looper).idle()
         }
-        shadowOf(app.mainLooper).idle()
-        shadowOf(handler!!.looper).idle()
-        // Only the one that Android has not authorized is given up.
-        val givenUp = ReflectionHelpers.getField<Set<String>>(controller, "failedDevices").toSet()
-        assertEquals(setOf(refused.deviceName), givenUp)
+        fun givenUp() = ReflectionHelpers.getField<Set<String>>(controller, "failedDevices").toSet()
+        val asked = ReflectionHelpers.getField<MutableSet<String>>(controller, "askedDevices")
+
+        // Below API 33 any app can send a result. One for a controller that this driver did not ask about is ignored.
+        result(authorized, granted = false)
+        result(refused, granted = false)
+        assertTrue(givenUp().isEmpty())
+
+        // For one it asked about, what Android says counts, and here the broadcast says the opposite.
+        asked += listOf(authorized.deviceName, refused.deviceName)
+        result(authorized, granted = false)
+        result(refused, granted = true)
+        assertEquals(setOf(refused.deviceName), givenUp())
+        assertEquals(setOf(refused.deviceName), asked.toSet())
 
         route = true
         controller.onRouteChanged()

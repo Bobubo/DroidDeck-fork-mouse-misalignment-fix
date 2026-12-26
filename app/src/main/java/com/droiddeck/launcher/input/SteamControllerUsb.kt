@@ -90,14 +90,15 @@ class SteamControllerUsb(
             val device = usbDeviceExtra(intent)
             when (intent.action) {
                 permissionAction -> {
-                    // Below API 33 this receiver is exported, so the broadcast may be another app's. Its answer is
-                    // not taken: Android is asked about the controller that is attached under that name.
+                    // Below API 33 this receiver is exported, so the broadcast may be another app's. It counts only
+                    // for a controller this driver asked about, and its answer is not taken: Android is asked about
+                    // the controller that is attached under that name.
                     val attached = device?.let { sent ->
                         runCatching {
                             usb?.deviceList?.values?.firstOrNull { it.deviceName == sent.deviceName }
                         }.getOrNull()?.takeIf(::isSupportedDevice)
                     }
-                    if (attached != null) {
+                    if (attached != null && attached.deviceName in askedDevices) {
                         val granted = runCatching { usb?.hasPermission(attached) == true }.getOrDefault(false)
                         Log.i(TAG, "USB Steam Controller access ${if (granted) "granted" else "denied"}")
                         if (granted) forgetFailures(attached) else failedDevices.add(attached.deviceName)
