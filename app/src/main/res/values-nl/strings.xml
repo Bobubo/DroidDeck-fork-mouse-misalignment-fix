@@ -4062,6 +4062,8 @@
     <string name="setup_adb_pair">Draadloos debuggen</string>
     <string name="setup_adb_pair_hint">Koppelt DroidDeck aan Draadloos debuggen van Android voor de opties hierboven. De limiet voor subprocessen blijft uit.</string>
     <string name="setup_adb_pair_button">Koppelen</string>
+    <string name="setup_adb_pair_paired_hint">Gekoppeld met Draadloos debuggen van Android. Koppel opnieuw als DroidDeck uit de gekoppelde apparaten van Android is verwijderd.</string>
+    <string name="setup_adb_pair_again_button">Opnieuw koppelen</string>
     <string name="glasses_6dof">Virtueel scherm met 6DoF</string>
     <string name="spatial_print_job">DroidDeck ChArUco 30 mm</string>
     <string name="epic_client_missing">Niet geïnstalleerd</string>
@@ -4114,6 +4116,7 @@
     <string name="stores_itch_update_replaced">De ontwikkelaar heeft deze build vervangen door %1$s. Bijwerken naar die build?</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Cloudinstellingen</string>
+    <string name="xbox_cloud_settings_save_failed">Kan Xbox Cloud-instellingen niet opslaan</string>
     <string name="integration_title">Steam-integratie</string>
     <string name="integration_count">%1$d van %2$d aan</string>
     <string name="integration_set_up">Instellen</string>

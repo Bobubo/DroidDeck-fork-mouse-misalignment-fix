@@ -4064,6 +4064,8 @@
     <string name="setup_adb_pair">Langaton virheenkorjaus</string>
     <string name="setup_adb_pair_hint">Pariuttaa DroidDeckin Androidin Langattomaan virheenkorjaukseen yllä olevia asetuksia varten. Lapsiprosessien raja pysyy pois päältä.</string>
     <string name="setup_adb_pair_button">Pariuta</string>
+    <string name="setup_adb_pair_paired_hint">Pariutettu Androidin Langattomaan virheenkorjaukseen. Pariuta uudelleen, jos DroidDeck poistettiin Androidin pariutetuista laitteista.</string>
+    <string name="setup_adb_pair_again_button">Pariuta uudelleen</string>
     <string name="epic_client_missing">Ei asennettu</string>
     <string name="epic_client_open">Avaa</string>
     <string name="epic_client_install">Asenna</string>
@@ -4114,6 +4116,7 @@
     <string name="stores_itch_update_replaced">Kehittäjä korvasi tämän version tiedostolla %1$s. Päivitetäänkö siihen?</string>
     <string name="xbox_filter_cloud">Pilvi</string>
     <string name="stores_xbox_cloud_settings">Pilviasetukset</string>
+    <string name="xbox_cloud_settings_save_failed">Xbox Cloud -asetuksia ei voitu tallentaa</string>
     <string name="integration_title">Steam-integraatio</string>
     <string name="integration_count">%1$d/%2$d päällä</string>
     <string name="integration_set_up">Määritä</string>

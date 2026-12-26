@@ -4041,6 +4041,8 @@
     <string name="setup_adb_pair">无线调试</string>
     <string name="setup_adb_pair_hint">为上面的选项将 DroidDeck 与 Android 无线调试配对。子进程限制保持关闭。</string>
     <string name="setup_adb_pair_button">配对</string>
+    <string name="setup_adb_pair_paired_hint">已与 Android 无线调试配对。如果 DroidDeck 已从 Android 的已配对设备中移除，请重新配对。</string>
+    <string name="setup_adb_pair_again_button">重新配对</string>
     <string name="epic_client_missing">未安装</string>
     <string name="epic_client_open">打开</string>
     <string name="epic_client_install">安装</string>
@@ -4091,6 +4093,7 @@
     <string name="stores_itch_update_replaced">开发者已将此版本替换为 %1$s。要更新到该版本吗？</string>
     <string name="xbox_filter_cloud">云</string>
     <string name="stores_xbox_cloud_settings">云设置</string>
+    <string name="xbox_cloud_settings_save_failed">无法保存 Xbox Cloud 设置</string>
     <string name="integration_title">Steam 集成</string>
     <string name="integration_count">已开启 %1$d/%2$d 项</string>
     <string name="integration_set_up">设置</string>
