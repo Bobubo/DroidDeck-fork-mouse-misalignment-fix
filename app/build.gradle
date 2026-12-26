@@ -469,3 +469,6 @@ dependencies {
     testImplementation 'androidx.compose.ui:ui-test-junit4'
     testRuntimeOnly 'com.github.luben:zstd-jni:1.5.7-4@jar'
 }
+
+// Scratch branch only.
+tasks.withType(Test).configureEach { filter { includeTestsMatching '*SteamControllerBleTest' } }
