@@ -471,4 +471,4 @@ dependencies {
 }
 
 // Scratch branch only.
-tasks.withType(Test).configureEach { filter { includeTestsMatching '*ExplorerPickTest*' } }
+tasks.withType(Test).configureEach { filter { includeTestsMatching '*SteamController*Test'; includeTestsMatching '*PadBridge*'; includeTestsMatching '*FakeInputWriterTriton*' } }
