@@ -381,7 +381,7 @@ object AutoComponents {
 
 
     private const val FINDINGS = "wincomp-findings.json"
-    private const val DETECTORS = "d8"
+    private const val DETECTORS = "d7"
 
     internal fun signature(context: Context, game: Library.SteamGame): String {
         val folder = game.gameFiles
@@ -404,9 +404,10 @@ object AutoComponents {
     internal fun findings(context: Context, game: Library.SteamGame): List<WinCompSources.Finding> {
         val key = appKey(game) ?: return emptyList()
         val sig = signature(context, game)
-        readFindings(context).optJSONObject(key)?.takeIf { it.optString("sig") == sig }?.let { return decode(it.optJSONArray("findings")) }
+        val all = readFindings(context)
+        all.optJSONObject(key)?.takeIf { it.optString("sig") == sig }?.let { return decode(it.optJSONArray("findings")) }
         val fresh = WinCompSources.forGame(context, game)
-        keepFindings(context, key, JSONObject().put("sig", sig).put("findings", encode(fresh)))
+        writeFindings(context, all.put(key, JSONObject().put("sig", sig).put("findings", encode(fresh))))
         return fresh
     }
 
@@ -418,8 +419,7 @@ object AutoComponents {
         runCatching { JSONObject(AtomicFile(File(context.filesDir, FINDINGS)).readFully().toString(Charsets.UTF_8)) }.getOrDefault(JSONObject())
 
     @Synchronized
-    internal fun keepFindings(context: Context, key: String, entry: JSONObject) {
-        val json = readFindings(context).put(key, entry)
+    private fun writeFindings(context: Context, json: JSONObject) {
         val atomic = AtomicFile(File(context.filesDir, FINDINGS))
         val out = atomic.startWrite()
         try { out.write(json.toString().toByteArray()); atomic.finishWrite(out) } catch (e: Exception) { atomic.failWrite(out) }

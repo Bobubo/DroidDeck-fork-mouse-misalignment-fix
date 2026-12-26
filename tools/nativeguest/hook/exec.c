@@ -575,10 +575,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
         return ret;
     }
 
-    if (static_elf && prepare_static_program(static_elf) == DDNATV_STATIC_UNSAFE) {
-        errno = EIO;
-        return -1;
-    }
+    if (static_elf) prepare_static_program(static_elf);
     char **ddnatv_env = prepare_ddnatv_env(envp, target, NULL);
     if (!ddnatv_env) {
         errno = ENOMEM;
@@ -1261,11 +1258,11 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
             free(new_argv);
         }
     } else {
-        int err = in_root && probe.is_elf && !probe.is_dynamic &&
-                  prepare_static_program(elf_target) == DDNATV_STATIC_UNSAFE ? EIO : 0;
+        if (in_root && probe.is_elf && !probe.is_dynamic) prepare_static_program(elf_target);
         char **spawn_argv = (char **)argv;
+        int err = 0;
         struct ldso_direct direct;
-        if (!err && in_root && probe.is_elf && !probe.is_dynamic && is_ld_linux(elf_target)) {
+        if (in_root && probe.is_elf && !probe.is_dynamic && is_ld_linux(elf_target)) {
             char **direct_argv = ldso_direct_argv(argv, orig_ep, &direct, &err);
             if (direct_argv) spawn_argv = direct_argv;
         }

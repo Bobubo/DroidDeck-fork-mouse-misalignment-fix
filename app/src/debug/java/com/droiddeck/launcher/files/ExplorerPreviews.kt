@@ -24,7 +24,7 @@ private fun sampleFolder(context: Context): File {
 }
 
 @Composable
-private fun Explorer(grid: Boolean = false, pick: PickRequest? = null, window: Boolean = pick != null, setUp: ExplorerState.(File) -> Unit = {}) = PreviewHost {
+private fun Explorer(grid: Boolean = false, pick: PickRequest? = null, setUp: ExplorerState.(File) -> Unit = {}) = PreviewHost {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember {
@@ -39,14 +39,13 @@ private fun Explorer(grid: Boolean = false, pick: PickRequest? = null, window: B
             setUp(home)
         }
     }
-    ExplorerScreen(state, onExit = if (window) ({ }) else null)
+    ExplorerScreen(state)
 }
 
 private fun ExplorerState.entry(name: String) = tab.read.first { it.name == name }
 
 internal val explorerPreviewCases: List<PreviewCase> = listOf(
     PreviewCase("files-list") { Explorer() },
-    PreviewCase("files-window") { Explorer(window = true) },
     PreviewCase("files-grid") { Explorer(grid = true) },
     PreviewCase("files-split") { Explorer { showSplit(true) } },
     PreviewCase("files-selection") { Explorer { listOf("Mods", "notes.txt", "Setup.exe").forEach { toggle(tab, entry(it)) } } },

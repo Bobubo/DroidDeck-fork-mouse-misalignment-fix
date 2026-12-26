@@ -147,10 +147,6 @@ object DesktopCatalog {
 
     fun desktopSize(context: Context): Long = DesktopRemoval.installedSize(context)
 
-    fun desktopMetaDir(context: Context): File? = DesktopRemoval.installedMetaDir(context)
-
-    fun desktopFiles(context: Context): List<File> = DesktopRemoval.installedPaths(context)
-
     fun cleanLegacy(context: Context, listener: LinuxRuntimeInstaller.ProgressListener? = null) =
         DesktopRemoval.cleanLegacy(context, listener)
 

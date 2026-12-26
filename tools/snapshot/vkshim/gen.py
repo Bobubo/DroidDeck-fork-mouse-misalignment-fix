@@ -378,39 +378,12 @@ def kind(c):
 
 
 STATEFUL = {
-    'vkBindBufferMemory', 'vkBindImageMemory', 'vkBindBufferMemory2', 'vkBindImageMemory2',
-    'vkUpdateDescriptorSets', 'vkUpdateDescriptorSetWithTemplate', 'vkBeginCommandBuffer',
-    'vkGetDeviceQueue', 'vkGetDeviceQueue2', 'vkEnumeratePhysicalDevices', 'vkGetSwapchainImagesKHR',
-}
-
-SUBMIT_BEFORE = {
-    'vkQueueSubmit': 'shim_submit_begin(&snap, submitCount, pSubmits)',
-    'vkQueueSubmit2': 'shim_submit2_begin(&snap, submitCount, pSubmits)',
-}
-
-SUBMIT_AFTER = {
-    'vkQueueSubmit': 'shim_submitted(&snap, submitCount, pSubmits, fence, res)',
-    'vkQueueSubmit2': 'shim_submitted2(&snap, submitCount, pSubmits, fence, res)',
-}
-
-# Only replayable calls need to keep arguments beyond the return to the application.
-AFTER = {
-    'vkResetFences': 'shim_fences_reset(fenceCount, pFences)',
-    'vkEndCommandBuffer': 'shim_cb_end(commandBuffer)',
-    'vkResetCommandBuffer': 'shim_cb_reset(commandBuffer)',
-    'vkResetCommandPool': 'shim_pool_reset(commandPool)',
-    'vkMapMemory': 'shim_mapped(memory, *ppData, offset, size)',
-    'vkMapMemory2': 'shim_mapped(pMemoryMapInfo->memory, *ppData, pMemoryMapInfo->offset, pMemoryMapInfo->size)',
-    'vkUnmapMemory': 'shim_unmapped(memory)',
-    'vkUnmapMemory2': 'shim_unmapped(pMemoryUnmapInfo->memory)',
-    'vkGetMemoryFdKHR': 'shim_exported(pGetFdInfo->memory, pFd)',
-}
-
-AFTER_REQUIRES = {
-    'vkMapMemory': 'ppData',
-    'vkMapMemory2': 'pMemoryMapInfo && ppData',
-    'vkUnmapMemory2': 'pMemoryUnmapInfo',
-    'vkGetMemoryFdKHR': 'pGetFdInfo',
+    'vkBindBufferMemory', 'vkBindImageMemory', 'vkBindBufferMemory2', 'vkBindImageMemory2', 'vkMapMemory', 'vkMapMemory2',
+    'vkUnmapMemory', 'vkUnmapMemory2', 'vkUpdateDescriptorSets', 'vkUpdateDescriptorSetWithTemplate', 'vkBeginCommandBuffer',
+    'vkEndCommandBuffer', 'vkResetCommandBuffer', 'vkResetCommandPool', 'vkResetDescriptorPool', 'vkGetDeviceQueue',
+    'vkGetDeviceQueue2', 'vkEnumeratePhysicalDevices', 'vkGetSwapchainImagesKHR', 'vkSetEvent', 'vkResetEvent',
+    'vkResetFences', 'vkSignalSemaphore', 'vkQueueSubmit', 'vkQueueSubmit2', 'vkQueuePresentKHR', 'vkAcquireNextImageKHR',
+    'vkAcquireNextImage2KHR', 'vkResetQueryPool', 'vkTrimCommandPool', 'vkGetMemoryFdKHR',
 }
 
 # Calls that hand out handles of objects the driver made in another call; they are logged like creates.
@@ -418,9 +391,9 @@ HANDS_OUT = {'vkEnumeratePhysicalDevices', 'vkGetDeviceQueue', 'vkGetDeviceQueue
 
 # Commands the runtime writes itself; the generated version is emitted as gen_<name> for it to call.
 MANUAL = {
-    'vkGetInstanceProcAddr', 'vkGetDeviceProcAddr', 'vkCreateInstance', 'vkCreateDevice', 'vkCreateDescriptorPool', 'vkDestroyDescriptorSetLayout',
+    'vkGetInstanceProcAddr', 'vkGetDeviceProcAddr', 'vkCreateInstance', 'vkCreateDevice', 'vkCreateDescriptorPool', 'vkResetDescriptorPool', 'vkDestroyDescriptorSetLayout',
     'vkEnumerateInstanceExtensionProperties', 'vkEnumerateInstanceLayerProperties', 'vkEnumerateInstanceVersion',
-    'vkDestroyInstance', 'vkDestroyDevice',
+    'vkDestroyInstance', 'vkDestroyDevice', 'vkAcquireNextImageKHR', 'vkAcquireNextImage2KHR', 'vkQueuePresentKHR',
     'vkWaitForFences', 'vkWaitSemaphores', 'vkQueueWaitIdle', 'vkDeviceWaitIdle', 'vkAllocateMemory',
 }
 
@@ -578,9 +551,6 @@ out_c.append('}')
 for n in core_names:
     c = commands[n]
     k = kind(c)
-    if n in ('vkResetDescriptorPool', 'vkAcquireNextImageKHR', 'vkAcquireNextImage2KHR', 'vkQueuePresentKHR'):
-        out_h.append(proto(c, 'shim_') + ';')
-        continue
     out_c.append(proto(c, 'shim_') + ' {')
     alloc_params = [p for p in c.params if p.type == 'VkAllocationCallbacks']
     call_args = []
@@ -594,12 +564,6 @@ for n in core_names:
         out_h.append(proto(c, 'gen_') + ';')
         out_h.append(proto(c, 'shim_') + ';')
     out_c.append(f'  shim_enter_cmd(SHIM_{n});')
-    call = f'down.{n}({", ".join(call_args)})'
-    invoke = call if c.ret == 'void' else f'{c.ret} res = {call}'
-    res = 'res' if c.ret == 'VkResult' else 'VK_SUCCESS'
-    if n in SUBMIT_BEFORE:
-        out_c.append('  struct shim_submit_snap snap;')
-        out_c.append(f'  {SUBMIT_BEFORE[n]};')
     if copies(c):
         if k == 'CMD':
             out_c.append('  struct shim_commands *commands;')
@@ -613,15 +577,12 @@ for n in core_names:
     if k == 'CREATE' or n in HANDS_OUT:
         out_c.append('  shim_create_begin(r ? &r->base : NULL);')
     down_at = len(out_c)
-    out_c.append(f'  {invoke};')
-    if n in SUBMIT_AFTER:
-        out_c.append(f'  {SUBMIT_AFTER[n]};')
-    if n in AFTER:
-        checks = ['res == VK_SUCCESS'] if c.ret == 'VkResult' else []
-        if n in AFTER_REQUIRES:
-            checks.append(AFTER_REQUIRES[n])
-        guard = f'if ({" && ".join(checks)}) ' if checks else ''
-        out_c.append(f'  {guard}{AFTER[n]};')
+    if c.ret == 'void':
+        out_c.append(f'  down.{n}({", ".join(call_args)});')
+        res = 'VK_SUCCESS'
+    else:
+        out_c.append(f'  {c.ret} res = down.{n}({", ".join(call_args)});')
+        res = 'res' if c.ret == 'VkResult' else 'VK_SUCCESS'
     if copies(c):
         for p in c.params:
             oc = out_copy(c, p)
@@ -652,8 +613,6 @@ for n in core_names:
     elif k == 'CMD':
         out_c.append(f'  shim_cmd_recorded(commands, r ? &r->base : NULL, {res});')
     elif k == 'STATE':
-        if n == 'vkBeginCommandBuffer':
-            out_c.append('  if (res == VK_SUCCESS && (!r || r->base.dc.failed)) shim_cb_reset(commandBuffer);')
         out_c.append(f'  shim_recorded(r ? &r->base : NULL, {res});')
     if n in HANDS_OUT:
         out_c[-1] = out_c[-1]  # recorded through shim_created above

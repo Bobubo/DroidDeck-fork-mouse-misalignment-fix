@@ -37,7 +37,6 @@ public class PulseAudioComponent extends SessionPart {
     private CappedLogWriter log;
     private final String micFifoPath;
     private final HostLifecycle host = new HostLifecycle(Process::killProcess);
-    public java.util.function.Consumer<String> onOutputLine;
 
     static final class HostLifecycle {
         static final int MAX_STARTUP_CRASH_RESTARTS = 4;
@@ -275,7 +274,6 @@ public class PulseAudioComponent extends SessionPart {
                 },
                 line -> {
                     if (out == null || out.line(line)) Log.i(TAG, line);
-                    if (onOutputLine != null) onOutputLine.accept(line);
                 }))) return;
         long token = host.token();
         Thread guard = new Thread(() -> ensureClientSink(out, token), "pulse-sink-guard");
