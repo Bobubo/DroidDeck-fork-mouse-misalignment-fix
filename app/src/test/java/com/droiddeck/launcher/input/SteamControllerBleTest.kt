@@ -405,6 +405,48 @@ class SteamControllerBleTest {
         assertEquals(0, (last[23].toInt() and 0xFF) or ((last[24].toInt() and 0xFF) shl 8))
     }
 
+    @Test fun unansweredTritonSubscriptionDropsLinkAfterWatchdogChecks() {
+        val device = BluetoothAdapter.getDefaultAdapter().getRemoteDevice("00:11:22:33:44:77")
+        val gatt = ShadowBluetoothGatt.newInstance(device)
+        val service = BluetoothGattService(SteamControllerUuids.SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        val input = BluetoothGattCharacteristic(SteamControllerUuids.INPUT_0X45, BluetoothGattCharacteristic.PROPERTY_NOTIFY, 0)
+        input.addDescriptor(BluetoothGattDescriptor(SteamControllerUuids.CCCD, 0))
+        service.addCharacteristic(input)
+        shadowOf(gatt).addDiscoverableService(service)
+        shadowOf(gatt).setGattCallback(object : BluetoothGattCallback() {})
+        gatt.discoverServices()
+        ReflectionHelpers.setField(controller, "gatt", gatt)
+        ReflectionHelpers.setField(controller, "running", true)
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            controller,
+            "subscribe",
+            ReflectionHelpers.ClassParameter.from(BluetoothGatt::class.java, gatt),
+        )
+        assertSame(gatt, ReflectionHelpers.getField<Any?>(controller, "gatt"))
+        shadowOf(handler.looper).idleFor(Duration.ofMillis(2_500))
+        assertSame(gatt, ReflectionHelpers.getField<Any?>(controller, "gatt"))
+        shadowOf(handler.looper).idleFor(Duration.ofMillis(1_000))
+        assertNull(ReflectionHelpers.getField<Any?>(controller, "gatt"))
+        assertFalse(SteamControllerBle.connected)
+    }
+
+    @Test fun bleDoesNotOverwriteActiveUsbTritonOwner() {
+        val usbOwner = Any()
+        assertTrue(TritonSlot.acquire(usbOwner, TritonSlot.Transport.USB))
+        try {
+            val reportsBefore = Writer.reports.size
+            val connectionsBefore = Writer.connections.size
+            subscribe(controller)
+            state(ByteArray(45).apply { this[1] = 1 })
+            controller.stop()
+            assertEquals(reportsBefore, Writer.reports.size)
+            assertEquals(connectionsBefore, Writer.connections.size)
+            assertTrue(TritonSlot.isOwnedBy(usbOwner))
+        } finally {
+            TritonSlot.release(usbOwner)
+        }
+    }
+
     private fun connect2015() {
         val device = BluetoothAdapter.getDefaultAdapter().getRemoteDevice("00:11:22:33:44:66")
         val gatt = ShadowBluetoothGatt.newInstance(device)
