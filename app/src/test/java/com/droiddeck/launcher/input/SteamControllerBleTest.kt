@@ -468,7 +468,7 @@ class SteamControllerBleTest {
             assertTrue(TritonSlot.isOwnedBy(next))
             assertTrue(Writer.connections.last())
             state(ByteArray(45).apply { this[1] = 1 }, next)
-            assertEquals(1.toByte(), Writer.reports.last()[1])
+            assertEquals(listOf(57 to true), keys)
         } finally {
             next.stop()
             drain(looper)
